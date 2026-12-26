@@ -16,3 +16,5 @@ jobs:
           python3 -m venv --without-pip .venv
           .venv/bin/python -m unittest discover -s tests -v
           .venv/bin/python -m context_replay_lab run --window 4 --top-k 2 --require-pass available
+      - name: Check the sdist, both wheels and the installed entry point offline
+        run: /usr/bin/python3 tests/check_distribution.py
