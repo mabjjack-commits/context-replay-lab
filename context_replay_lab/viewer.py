@@ -9,7 +9,7 @@ from importlib.resources import files
 
 from .engine import METRICS, STATES
 from .protocol import require, unique_object
-from .report import compare, indexed
+from .report import compare, indexed, trajectory_description
 
 MAX_BYTES = 4 * 1024 * 1024
 MAX_PROBES = 1000
@@ -58,7 +58,7 @@ def checked(report):
                     (row["retrieval"]["status"] == "unknown") == (policy["top_k"] is None) and
                     row["retrieval"].get("observed", 0) <= (policy["top_k"] or 0)
                     for row in rows.values()), "inconsistent simulation telemetry")
-    else:
+    elif policy["mode"] == "external":
         observed = sum(any(row[key]["status"] != "unknown" for key in METRICS)
                        for row in rows.values())
         require(observed <= policy["observations"], "inconsistent observation count")
@@ -66,6 +66,8 @@ def checked(report):
 
 
 def describe(policy):
+    if policy["mode"] == "trajectory":
+        return trajectory_description(policy)
     if policy["mode"] == "external":
         return f'External · {policy["observations"]} records'
     top = policy["top_k"]
@@ -183,6 +185,9 @@ def render(first, second=None):
         delta = "change" if len(changes) == 1 else "changes"
         note = (f'<strong>{regressions} {unit}</strong> across {len(changes)} status {delta}'
                 f' · {count * len(METRICS)} probe and metric pairs')
+    if current["policy"]["mode"] == "trajectory":
+        note += ("<br>History measures the replay window. Retrieval is adapter-reported. "
+                 "A matching reply does not prove use of the evidence.")
     tiles = "".join(tile(key, current, prior) for key in METRICS)
     body = "".join(probe_row(name, row, before[name] if paired else None, changes)
                    for name, row in rows.items())

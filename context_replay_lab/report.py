@@ -2,6 +2,16 @@
 
 from .engine import METRICS, SCHEMA, STATES, summarize
 from .protocol import DIGEST, identifier, require, string_ids
+from .trajectory import ADAPTERS, MAX_TURNS, MAX_WINDOW, REPORT
+
+
+def trajectory_description(policy):
+    limit = "all" if policy["window"] is None else policy["window"]
+    if policy["adapter"]:
+        source = f"closed-loop demo {policy['adapter']}"
+    else:
+        source = "supplied replies, reconstructed history"
+    return f"Trajectory · {source} · window {limit} · trace {policy['transcript'][:12]}"
 
 
 def markdown(report):
@@ -10,6 +20,8 @@ def markdown(report):
         top = policy["top_k"]
         description = (f"Simulation with window {policy['window']} and "
                        f"top-k {top if top is not None else 'unobserved'}. No model was run.")
+    elif policy["mode"] == "trajectory":
+        description = trajectory_description(policy)
     else:
         description = f"External observations for {policy['observations']} probes."
     lines = [
@@ -77,11 +89,21 @@ def validate_union(row):
 
 
 def indexed(report):
-    require(isinstance(report, dict) and report.get("schema") == SCHEMA
+    require(isinstance(report, dict) and report.get("schema") in (SCHEMA, REPORT)
             and isinstance(report.get("suite"), str) and DIGEST.fullmatch(report["suite"])
             and isinstance(report.get("results"), list) and report["results"],
             "invalid report or unsupported schema")
-    validate_policy(report.get("policy"), len(report["results"]))
+    policy = report.get("policy")
+    if report["schema"] == REPORT:
+        require(isinstance(policy, dict)
+                and set(policy) == {"mode", "window", "adapter", "transcript"}
+                and isinstance(policy["transcript"], str) and DIGEST.fullmatch(policy["transcript"])
+                and policy["mode"] == "trajectory" and policy["adapter"] in (None, *ADAPTERS)
+                and (policy["window"] is None or
+                     (type(policy["window"]) is int and 0 <= policy["window"] <= MAX_WINDOW))
+                and len(report["results"]) <= MAX_TURNS, "invalid trajectory policy")
+    else:
+        validate_policy(policy, len(report["results"]))
     result = {}
     for row in report["results"]:
         require(isinstance(row, dict) and set(row) == {"probe", *METRICS}
@@ -90,6 +112,10 @@ def indexed(report):
         for metric in METRICS:
             validate_cell(row[metric], metric)
         validate_union(row)
+        if report["schema"] == REPORT:
+            require(row["history"]["status"] != "unknown" and row["answer"]["status"] != "unknown"
+                    and (policy["window"] is None or row["history"]["observed"] <= policy["window"]),
+                    "inconsistent trajectory report")
         result[row["probe"]] = row
     expected = summarize(report["results"])
     require(report.get("summary") == expected and all(
@@ -100,7 +126,8 @@ def indexed(report):
 
 def compare(before, after, metrics=METRICS):
     old, new = indexed(before), indexed(after)
-    require(before["suite"] == after["suite"] and old.keys() == new.keys(),
+    require(before["schema"] == after["schema"] and before["suite"] == after["suite"]
+            and old.keys() == new.keys(),
             "different suites or probe sets")
     changes = []
     for name in sorted(old):

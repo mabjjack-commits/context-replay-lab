@@ -5,6 +5,7 @@ import json
 import sys
 from pathlib import Path
 
+from . import trajectory
 from .engine import METRICS, run
 from .protocol import checkpoints, decode, observations
 from .report import compare, markdown
@@ -39,6 +40,25 @@ def parser():
             command.add_argument("--format", choices=["json", "md"], default="md")
             command.add_argument("--require-pass", choices=METRICS, action="append", default=[],
                                  help="fail on any fail or unknown in this metric (repeatable)")
+    sequential = commands.add_parser("trajectory", help="replay generated replies in session order")
+    actions = sequential.add_subparsers(dest="action", required=True)
+    actions.add_parser("suite", help="print the labeled depot timeline")
+    for name, meaning in (("demo", "run an offline selector"),
+                          ("next", "emit only the next unlabeled request"),
+                          ("score", "validate and grade a complete JSONL transcript")):
+        action = actions.add_parser(name, help=meaning)
+        action.add_argument("--suite", type=Path, help="custom labeled trajectory JSON")
+        action.add_argument("--window", type=nonnegative, help="last N session messages (default all)")
+        if name == "demo":
+            action.add_argument("--adapter", choices=trajectory.ADAPTERS, default="first")
+        else:
+            action.add_argument("--replies", type=Path, required=name == "score",
+                                help="ordered JSONL replies or - for stdin")
+        if name != "next":
+            formats = ["md", "json", "jsonl"] if name == "demo" else ["md", "json"]
+            action.add_argument("--format", choices=formats, default="md")
+            action.add_argument("--require-pass", choices=METRICS, action="append", default=[],
+                                help="fail on any fail or unknown in this metric")
     view = commands.add_parser("view", help="render one or two JSON reports as offline HTML")
     view.add_argument("report", type=Path, help="single report or baseline (- for stdin)")
     view.add_argument("candidate", type=Path, nargs="?", help="optional second report (- for stdin)")
@@ -73,7 +93,42 @@ def diff(args):
     return int(count > args.allow)
 
 
+def emit_report(args, report):
+    if args.format == "json":
+        pretty(report)
+    else:
+        print(markdown(report))
+    return int(any(report["summary"][key]["pass"] != len(report["results"])
+                   for key in args.require_pass))
+
+
+def sequential(args, root):
+    if args.action == "suite":
+        pretty(trajectory.builtin())
+        return 0
+    events = trajectory.load_suite(args.suite)
+    if args.action == "demo":
+        if args.format == "jsonl" and args.require_pass:
+            root.error("apply gates to a report, not a reply stream")
+        if args.format == "jsonl":
+            for record in trajectory.replay(events, window=args.window, adapter=args.adapter,
+                                            output="jsonl"):
+                print(json.dumps(record))
+            return 0
+        report = trajectory.replay(events, window=args.window, adapter=args.adapter)
+    else:
+        replies = trajectory.load_replies(args.replies)
+        if args.action == "next":
+            print(json.dumps(trajectory.replay(events, window=args.window,
+                                               replies=replies, output="next")))
+            return 0
+        report = trajectory.replay(events, window=args.window, replies=replies)
+    return emit_report(args, report)
+
+
 def execute(args, root):
+    if args.command == "trajectory":
+        return sequential(args, root)
     if args.command == "view":
         from .viewer import load_report, render
 
@@ -108,12 +163,7 @@ def execute(args, root):
             with args.observations.open(encoding="utf-8") as stream:
                 records = observations(stream)
     report = run(events, records, 4 if args.window is None else args.window, args.top_k)
-    if args.format == "json":
-        pretty(report)
-    else:
-        print(markdown(report))
-    return int(any(report["summary"][key]["pass"] != len(report["results"])
-                   for key in args.require_pass))
+    return emit_report(args, report)
 
 
 def main(argv=None):
