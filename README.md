@@ -8,7 +8,13 @@ Python 3.9+ · standard library · offline by default · [中文说明](#中文�
 
 ## Try a regression in one minute
 
-From a checkout, no install is needed.
+Run from a checkout or the root of an unpacked source distribution (sdist).
+No installation is needed. The wheel installs the CLI and viewer, while the
+source distribution also includes the examples, tests and this guide.
+
+Use a fresh working copy for these shell examples. Redirection replaces existing
+files. Each step should exit **0** unless a gate failure is noted. The `&&`
+chains stop on the first error. Check the exit code before reusing any output.
 
 ```sh
 python3 -m context_replay_lab run --window 2 --top-k 1
@@ -28,12 +34,12 @@ and times. Searching for those words does poorly. The simulation never calls
 a model, so **all 12 answers remain unknown**.
 
 ```sh
-python3 -m context_replay_lab run --window 100 --format json > before.report.json
-python3 -m context_replay_lab run --window 2 --format json > after.report.json
+python3 -m context_replay_lab run --window 100 --format json > before.report.json &&
+python3 -m context_replay_lab run --window 2 --format json > after.report.json &&
 python3 -m context_replay_lab compare before.report.json after.report.json --metric history
 ```
 
-The last command intentionally exits **1** with five history regressions.
+The runs exit 0. The comparison intentionally exits **1** with five history regressions.
 Try `--allow 5` to accept five, or `--format json` for machine-readable changes.
 Supply `--allow` at most once. Repeating it exits 2 before reading either
 report. You can still repeat `--metric` to include several metrics.
@@ -67,13 +73,13 @@ others. Supply your own token counts if useful. The examples use fictional
 costs. Reserve space for output and any other overhead before setting the limit.
 
 ```sh
-python3 -m context_replay_lab budget run
-python3 -m context_replay_lab budget example correction > case.json
-python3 -m context_replay_lab budget run --input case.json --format json > budget.report.json
+python3 -m context_replay_lab budget run &&
+python3 -m context_replay_lab budget example correction > case.json &&
+python3 -m context_replay_lab budget run --input case.json --format json > budget.report.json &&
 python3 -m context_replay_lab budget run --case long --limit 10 --strategy density --strategy exact
 ```
 
-The default `conflict` case reserves one unit for policy and leaves ten for
+All four commands exit 0. The default `conflict` case reserves one unit for policy and leaves ten for
 the ferry assignment. A two-message tool call and a shorter summary compete
 for one slot. The original result and the route are needed for the ID check.
 
@@ -158,6 +164,89 @@ and unambiguous abbreviations. For example, the default density plan has
 a gap of 5 against exact. A single `--max-gap 4` fails and `--max-gap=5`
 passes when you select `--strategy density --strategy exact` together.
 
+## Replay a budget across questions
+
+`budget replay` repeats the same budget at each independent replay probe.
+It plans from the preceding messages in that session. A probe never appends
+an answer. Use this mode to see when high priority leaves the wrong evidence
+in context.
+
+```sh
+python3 -m context_replay_lab budget replay &&
+python3 -m context_replay_lab budget replay-example suite > questions.json &&
+python3 -m context_replay_lab budget replay-example policy > costs.json &&
+python3 -m context_replay_lab budget replay --suite questions.json --policy costs.json --format json
+```
+
+All four commands exit 0 without a gate. The example interleaves three
+sessions and gives each probe 8 cost units. Hits and blocked IDs count occurrences across probes.
+
+| Strategy | Probes passing | Required hits | Blocked IDs retained |
+|---|---:|---:|---:|
+| recent | 2/5 | 4/8 | 0 |
+| density | 3/5 | 7/8 | 1 |
+| exact | 4/5 | 8/8 | 1 |
+
+- **Room change.** Exact keeps both room numbers. The old one is forbidden
+  for the current-room question and required for the audit immediately after.
+  Both see identical input. Only the grading rules change.
+- **Museum pickup.** Density and recent keep an invoice and the permit.
+  Exact fits the pickup time and permit together.
+- **Sample reading.** The lookup and reply form one unit. Recent drops both
+  to keep a later note. All three retain the mandatory system instruction.
+
+Use an existing [independent suite](#write-a-scenario) with a separate
+`context-replay-lab/budget-policy-v1` document. Its `limit` is shared by all
+probes. Its `messages` object maps **every** message ID to `cost`, `priority`
+and optional `group`, `choice`, `must_keep` and `supersedes` fields from
+[budget cases](#write-a-budget-case). Supply both files or neither. One path
+may be `-` for stdin. Group and choice names are session-local. A group cannot
+span a probe in its own session. A supersession takes effect at the correcting
+message. Use `avoid` for question-specific exclusions that only affect scoring.
+
+The selector receives anonymous units with costs, priorities, order and
+constraints. It never sees actual IDs, text, probe questions, answers,
+labels, future messages or prior scores. The harness validates the full suite
+and scores **after** all plans are complete. A passing plan retains all
+`required` IDs and none of the `avoid` IDs. Choose metadata independently of
+the labels. A caller could encode the answers in priorities. This measures
+retained evidence only and cannot establish answer accuracy or grounding.
+
+Use `--limit` to vary the budget and repeat `--strategy` to select policies.
+`--require-evidence` exits 1 on any failed plan and keeps the report. Inputs
+are limited to 512 KiB each, 1,024 messages total and 32 probes. Every probe
+needs at least one prior same-session message. Exact keeps its 128-unit and
+8,192-cost limits per prefix. Across probes the sum of unit counts times
+`(limit + 1)` must be at most 4,194,816 for exact. Choose explicit heuristics
+for larger workloads. Invalid or infeasible runs exit 2 with empty stdout.
+
+### Reuse the original history viewer
+
+For a single strategy, export **planned** history IDs as JSONL. The command
+below uses `questions.json` and `costs.json` from the preceding example.
+Keep the same suite and policy for each strategy. Each export, score and
+render should exit **0**. An empty observations file is a valid trace with
+all metrics unknown, so piping a failed export into `run` can hide the error.
+
+```sh
+(
+  for strategy in exact recent; do
+    python3 -m context_replay_lab budget replay --suite questions.json --policy costs.json \
+      --strategy "$strategy" --format observations > "$strategy.jsonl" || exit $?
+    python3 -m context_replay_lab run --suite questions.json --observations "$strategy.jsonl" \
+      --format json > "$strategy.report.json" || exit $?
+  done
+  python3 -m context_replay_lab view exact.report.json recent.report.json > history.report.html
+)
+```
+
+The JSONL has no retrieval or answer trace, so those metrics and availability remain
+unknown. Original `history` checks required IDs and session isolation only.
+It allows prior room numbers, so exact passes 5/5 there. Use the dedicated
+`budget replay` Markdown or JSON report for the stricter 4/5 evidence result.
+The viewer does not ingest the new comparison JSON. Export requires exactly
+one strategy and disallows the evidence gate.
+
 ## Replay a trajectory with real feedback
 
 Use **trajectory** for a question like “repeat the code you chose.” Each reply
@@ -167,13 +256,14 @@ and `export` still test independent prefixes. They never append probe responses.
 ### Reproduce a stale correction
 
 ```sh
-python3 -m context_replay_lab trajectory demo --adapter first --require-pass answer --format json > first.report.json
-python3 -m context_replay_lab trajectory demo --adapter stale --format json > stale.report.json
-python3 -m context_replay_lab view first.report.json stale.report.json > lots.report.html
+python3 -m context_replay_lab trajectory demo --adapter first --require-pass answer --format json > first.report.json &&
+python3 -m context_replay_lab trajectory demo --adapter stale --format json > stale.report.json &&
+python3 -m context_replay_lab view first.report.json stale.report.json > lots.report.html &&
 python3 -m context_replay_lab compare first.report.json stale.report.json
 ```
 
-The last command intentionally exits 1. Seven turns alternate between two depots.
+The demos and viewer exit 0. The comparison intentionally exits 1.
+Seven turns alternate between two depots.
 The `first` and `last` selectors choose different valid lots. Both must repeat
 their own choices. The deliberately faulty `stale` selector retrieves an earlier
 reply at `north-edit` and ignores replacement notice `n2`. Retrieval and answer
@@ -191,13 +281,14 @@ request, omit `--replies`. Then repeat with the accumulated prefix until
 `{"done": true}`. Each invocation reads a finite file or stdin through EOF.
 
 ```sh
-python3 -m context_replay_lab trajectory next
-python3 -m context_replay_lab trajectory demo --adapter last --format jsonl > lots.jsonl
-head -n 2 lots.jsonl | python3 -m context_replay_lab trajectory next --replies -
+python3 -m context_replay_lab trajectory next &&
+python3 -m context_replay_lab trajectory demo --adapter last --format jsonl > lots.jsonl &&
+head -n 2 lots.jsonl > prefix.jsonl &&
+python3 -m context_replay_lab trajectory next --replies prefix.jsonl &&
 python3 -m context_replay_lab trajectory score --replies lots.jsonl --require-pass answer
 ```
 
-The third command reconstructs turn 3. Only north's history appears, including
+All five steps exit 0. The fourth command reconstructs turn 3. Only north's history appears, including
 the selected `LIME-3` from turn 1. The example uses demo replies to make this
 easy to try. In your controller replace them with outputs from your system.
 
@@ -263,9 +354,9 @@ from `run`, `trajectory demo` or `trajectory score`. A `compare` change list
 does not contain the original results.
 
 ```sh
-python3 -m context_replay_lab run --window 100 --top-k 1 --format json > wide.report.json
-python3 -m context_replay_lab run --window 2 --top-k 2 --format json > narrow.report.json
-python3 -m context_replay_lab view wide.report.json narrow.report.json > review.report.html
+python3 -m context_replay_lab run --window 100 --top-k 1 --format json > wide.report.json &&
+python3 -m context_replay_lab run --window 2 --top-k 2 --format json > narrow.report.json &&
+python3 -m context_replay_lab view wide.report.json narrow.report.json > review.report.html &&
 python3 -m context_replay_lab view narrow.report.json > single.report.html
 ```
 
@@ -335,13 +426,13 @@ zero for an observed empty list.
 ## Connect a system without a plugin
 
 ```sh
-python3 -m context_replay_lab export > requests.jsonl
-python3 examples/adapter.py < requests.jsonl > traces.jsonl
+python3 -m context_replay_lab export > requests.jsonl &&
+python3 examples/adapter.py < requests.jsonl > traces.jsonl &&
 python3 -m context_replay_lab run --observations traces.jsonl > results.report.md
 ```
 
 [The example](examples/adapter.py) is a tiny session-aware callsign lookup.
-It answers three probes and leaves nine unobserved. Substitute any executable
+All three commands exit 0. The adapter answers three probes and leaves nine unobserved. Substitute any executable
 that reads and emits one JSON object per line. Use `--observations -` for stdin.
 Use the same `--gap` or `--suite` at export and scoring time.
 
@@ -396,11 +487,11 @@ essential when the next question asks for both fields. A separate gallery
 keeps its own instructions even after the first gallery cancels delivery.
 
 ```sh
-python3 -m context_replay_lab run --suite examples/handoff.json --window 1 --format json |
-  python3 -m context_replay_lab view - > handoff.report.html
+python3 -m context_replay_lab run --suite examples/handoff.json --window 1 --format json > handoff.report.json &&
+python3 -m context_replay_lab view handoff.report.json > handoff.report.html
 ```
 
-The lexical baseline does not segment Chinese words. Use the export interface
+Both steps exit 0. The lexical baseline does not segment Chinese words. Use the export interface
 to test a language-aware retriever.
 
 ## Limits and privacy
@@ -418,6 +509,10 @@ Reports omit raw questions and answers but can expose IDs. Review artifacts
 before sharing and keep any external adapter's data handling in mind.
 
 Run the test suite with `python3 -m unittest discover -s tests -v`.
+For a release check, run `python3 tests/check_distribution.py` in a clean
+checkout with setuptools 61+, wheel and venv with pip available. It builds
+locally, tests the unpacked sdist, compares wheel contents from both builds
+and runs the installed command outside the source tree without a package index.
 The GitHub workflow uses a standard Ubuntu runner with read-only repository
 permissions and no API keys. The optional [browser checks](tests/browser_check.py)
 use Playwright in a separate development environment with Chromium installed.
@@ -428,7 +523,14 @@ Playwright is only needed for this optional check. [MIT license](LICENSE).
 
 ## 中文说明
 
-这是一个离线的智能体上下文回归测试工具。进入仓库运行
+源码仓库或解压后的源码包均可直接运行，包含示例、测试和可选浏览器检查。
+wheel 安装命令行和查看器，示例路径相对源码根目录。请在新副本中操作，重定向会覆盖文件。
+除特别标注的门槛失败外，各步骤应返回 0。用 `&&` 连接命令，前一步失败就停止。
+空观测也能合法生成全未知报告，因此不要把导出直接通过管道交给评分命令。
+准备好 setuptools 61+、wheel 和含 pip 的 venv 后，运行
+`python3 tests/check_distribution.py` 可离线核对源码包、两种构建路径的 wheel 及安装入口。
+
+进入源码根目录运行
 `python3 -m context_replay_lab run --window 2 --top-k 1`，可查看历史保留、
 检索覆盖、合并后证据和最终答案四项结果。内置模拟不调用模型，答案一栏全部为未知。
 用 `export` 导出合成请求，用自己的程序生成 JSONL 观测，再通过
@@ -456,7 +558,7 @@ JSON 报告，超出回归阈值时退出码为 1。若报告中的策略与观�
 示例使用虚构单位。工具不调用分词器或模型，优先级总分不能代表回答正确率。
 
 ```sh
-python3 -m context_replay_lab budget example correction > case.json
+python3 -m context_replay_lab budget example correction > case.json &&
 python3 -m context_replay_lab budget run --input case.json --format json
 ```
 
@@ -471,3 +573,26 @@ python3 -m context_replay_lab budget run --input case.json --format json
 程序会在读取案例前以退出码 2 拒绝执行，即使两次值相同，或混用空格、等号和无歧义缩写。
 例如 `--max-gap 4 --max-gap=5` 不能覆盖原门槛。`compare` 的 `--allow` 也只能指定一次。
 `--metric` 和 `--require-pass` 仍可重复指定多个指标。
+
+### 在每个提问点复验预算
+
+运行 `python3 -m context_replay_lab budget replay`，在三个交错会话、五个独立问题上
+比较同一预算。每次只选择当前会话已经出现的记录。选择器接收匿名编号、顺序、成本、
+优先级和硬约束。全部选择完成后才检查必需证据和禁用证据。请独立设定优先级，
+避免把答案编码进成本或约束。
+
+```sh
+python3 -m context_replay_lab budget replay-example suite > questions.json &&
+python3 -m context_replay_lab budget replay-example policy > costs.json &&
+python3 -m context_replay_lab budget replay --suite questions.json --policy costs.json --format json
+```
+
+默认预算为 8，最近优先、密度贪心和精确方案分别通过 2、3、4 题。精确方案命中全部
+8 条必需证据，但询问当前教室时仍保留了旧教室。下一题要求追溯变更，旧教室又成为
+必需证据。用 `--require-evidence` 可让任一失败返回 1。参数非法或必保项不可行时
+返回 2 并保持标准输出为空。每份输入最多 512 KiB，最多 1,024 条消息和 32 题。
+精确算法还受[逐题和累计计算上限](#replay-a-budget-across-questions)约束。
+
+`--strategy exact --format observations` 可导出计划保留的历史编号，接入原有
+`run --observations`。旧版历史指标允许出现过期记录，因此会显示 5/5。
+请用新报告检查禁用证据。工具没有调用模型，也没有测量回答正确率。
