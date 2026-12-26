@@ -39,6 +39,9 @@ def parser():
             command.add_argument("--format", choices=["json", "md"], default="md")
             command.add_argument("--require-pass", choices=METRICS, action="append", default=[],
                                  help="fail on any fail or unknown in this metric (repeatable)")
+    view = commands.add_parser("view", help="render one or two JSON reports as offline HTML")
+    view.add_argument("report", type=Path, help="single report or baseline (- for stdin)")
+    view.add_argument("candidate", type=Path, nargs="?", help="optional second report (- for stdin)")
     diff = commands.add_parser("compare", help="exit 1 if regressions exceed the allowance")
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
@@ -71,6 +74,15 @@ def diff(args):
 
 
 def execute(args, root):
+    if args.command == "view":
+        from .viewer import load_report, render
+
+        if args.report == args.candidate == Path("-"):
+            root.error("only one report may use stdin")
+        first = load_report(args.report)
+        second = load_report(args.candidate) if args.candidate else None
+        sys.stdout.buffer.write(render(first, second).encode("utf-8"))
+        return 0
     if args.command == "compare":
         return diff(args)
     if args.gap > 10000:

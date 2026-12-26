@@ -1,0 +1,133 @@
+:root {
+  --ink: #142c35;
+  --muted: #48606d;
+  --rule: #d1dce0;
+  --teal: #00695f;
+  --red: #9c3022;
+  --columns: minmax(0, 1.42fr) repeat(4, minmax(0, 1fr));
+  font: 100%/1.48 system-ui, sans-serif;
+  color: var(--ink);
+  background: #f4f7f8;
+}
+* {box-sizing: border-box}
+[hidden] {display: none !important}
+body, h1, h2, h3, p {margin: 0; overflow-wrap: anywhere}
+p, small {color: var(--muted)}
+.wrap {width: min(72rem, 93%); margin: auto}
+header {background: #112f38; color: white}
+.brand {display: flex; justify-content: space-between; align-items: center; padding: 1rem 0}
+.brand span {display: flex; align-items: center; gap: .85rem; font-weight: 700}
+.brand span::before {
+  content: ""; width: 1.2rem; height: .22rem; margin-left: .2rem;
+  background: #66e5cd; box-shadow: -.2rem -.39rem #66e5cd, .2rem .39rem #66e5cd;
+}
+.brand small {color: #bde2dd}
+h1 {font-size: clamp(1.9rem, 4vw, 2.75rem); letter-spacing: -.045em; margin: 1.6rem 0 .25rem}
+h2 {font-size: 1.4rem; letter-spacing: -.025em}
+h3 {font-size: 1rem}
+.policy b {margin-right: .35rem; color: var(--ink)}
+.policy b + b {margin-left: 1rem}
+.note {margin: 1rem 0; color: var(--ink)}
+.note strong {color: var(--red)}
+.tiles {display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .85rem; margin-bottom: 2rem}
+.tile, .matrix {background: white; border: 1px solid var(--rule); border-radius: .8rem}
+.tile {padding: 1rem 1.15rem}
+.numbers {font-size: 1.85rem; font-weight: 700; letter-spacing: -.04em; margin-top: .35rem}
+.numbers small {font-size: 1rem; font-weight: 500; letter-spacing: normal}
+.numbers .unobserved {font-size: 1.1rem; font-weight: 650}
+.numbers small:first-child:not(:only-child) {font-size: 1.18rem}
+progress {
+  display: block; width: 100%; height: .42rem; margin: .4rem 0 .75rem;
+  appearance: none; border: none; background: #e4ebee; border-radius: 1rem; overflow: hidden;
+}
+progress::-webkit-progress-bar {background: #e4ebee}
+progress::-webkit-progress-value {background: var(--teal)}
+progress::-moz-progress-bar {background: var(--teal)}
+.counts {display: flex; gap: .2rem 1rem; flex-wrap: wrap; font-size: .88rem; font-weight: 550}
+.fail, .regression .flag, .issue strong {color: var(--red)}
+.pass, .changed .flag {color: var(--teal)}
+.unknown {color: #50546c}
+#filters {display: flex; align-items: end; flex-wrap: wrap; gap: .8rem; margin-top: 1.15rem}
+label {display: grid; gap: .25rem; flex: 1; font-weight: 600; font-size: .875rem; min-width: 0}
+.search {flex: 1.45}
+button, input, select {
+  border: 1px solid #81939b; font: 400 1rem/1.3 system-ui,sans-serif; min-width: 0;
+  height: 2.8rem; border-radius: .5rem; padding: .5rem .7rem; color: var(--ink); background: white;
+}
+button, select, summary {cursor: pointer}
+button {font-weight: 600}
+#expand {min-width: 10rem; background: var(--teal); color: white; border-color: var(--teal)}
+button:hover {border-color: var(--ink); box-shadow: 0 2px 4px #142c3526}
+button:disabled {opacity: .55; cursor: default}
+:focus-visible {outline: 3px solid #1262bd; outline-offset: 2px}
+#info {margin: .95rem 0 .55rem; color: var(--muted); font-size: .9rem}
+#empty {padding: 2rem; text-align: center; background: white}
+.head, summary {display: grid; grid-template-columns: var(--columns); align-items: center; padding: 0 .85rem}
+.head {font-size: .83rem; font-weight: 650; background: #e9eff1; border-radius: .8rem .8rem 0 0}
+.head span {padding: .75rem .5rem}
+details {border-top: 1px solid var(--rule)}
+summary {list-style: none; padding-block: .55rem; min-height: 3.8rem}
+summary::-webkit-details-marker {display: none}
+summary:hover, details[open] summary {background: #f0f8f7}
+.name, code {font: 600 .89rem/1.45 ui-monospace, monospace; overflow-wrap: anywhere}
+.name {display: flex; align-items: center; gap: .7rem; padding: .5rem}
+.name::before {
+  content: ""; flex: none; width: .42rem; height: .42rem; transform: rotate(-45deg);
+  border: solid var(--teal); border-width: 0 2px 2px 0;
+}
+[open] .name::before {transform: rotate(45deg)}
+.cell {padding: .4rem .5rem; border-radius: .45rem; font-size: .86rem; min-width: 0}
+.cell.match {border-left: 4px solid var(--teal); background: #e6f6f3; box-shadow: inset 0 0 0 1px #44897e}
+.cell:not(.match) .filter-label {display: none}
+.sr-only, .label {position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)}
+.prior {color: var(--muted)}
+.pill {display: inline-block; font-weight: 650; padding: .16rem .48rem; border-radius: .4rem}
+.pill.pass {background: #d9f3eb}
+.pill.fail {background: #ffebe5}
+.pill.unknown {background: #edeef6}
+.flag {display: block; font-weight: 600; font-size: .78rem; margin-top: .18rem}
+.diagnostics {padding: .2rem 1.35rem 1rem; background: #f8fbfc}
+.evidence {display: grid; grid-template-columns: 1fr 2fr 2fr; gap: .45rem; padding: .7rem 0;
+  font-size: .9rem; overflow-wrap: anywhere}
+.single .evidence {grid-template-columns: 1fr 4fr}
+.evidence + .evidence {border-top: 1px solid var(--rule)}
+.evidence b {display: block; color: var(--muted); font-size: .8rem}
+.issue {margin-top: .25rem}
+.issue code {background: #ffede7; padding: .1rem .28rem}
+footer {margin: 2.25rem 0; padding-top: 1rem; border-top: 1px solid var(--rule)}
+footer p {margin: .55rem 0; max-width: 85ch; font-size: .93rem}
+@media (max-width: 65rem) {
+  .tiles {grid-template-columns: repeat(2,minmax(0,1fr))}
+  #filters {display: grid; grid-template-columns: 1fr 1fr}
+  .search {grid-column: 1 / -1; grid-row: 2}
+  #expand {min-width: 0}
+  .prior {display: block}
+}
+@media (max-width: 48rem) {
+  .brand small, .head {display: none}
+  .tiles {gap: .5rem; margin-bottom: 1.3rem}
+  .tile {padding: .7rem}
+  .numbers {font-size: 1.5rem}
+  .numbers small, .counts {font-size: .82rem}
+  .policy b {display: block}
+  .policy b + b {margin: .4rem 0 0}
+  summary {grid-template-columns: repeat(2,minmax(0,1fr)); padding: .55rem; gap: .3rem; align-items: start}
+  .name {grid-column: 1 / -1; padding-bottom: 0}
+  .label {display: block; position: static; width: auto; height: auto; clip-path: none; font-weight: 600}
+  .prior {display: inline}
+  .cell {padding: .4rem; font-size: .83rem}
+  .evidence, .single .evidence {grid-template-columns: minmax(0,1fr)}
+  .diagnostics {padding: 0 1rem .5rem}
+  details:first-child, .head + details {border-top: none}
+  button {height: auto; min-height: 2.8rem}
+}
+@media (max-width: 24rem) {
+  #filters {grid-template-columns: minmax(0, 1fr)}
+  .search {grid-row: auto}
+  .counts, .prior {display: grid}
+}
+@media print {
+  #filters {display: none}
+  .probe {break-inside: avoid}
+  .brand span {color: var(--ink)}
+}
