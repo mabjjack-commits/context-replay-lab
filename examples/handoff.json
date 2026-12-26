@@ -1,0 +1,11 @@
+[
+  {"id":"n1","session":"north","role":"user","text":"北馆的萤石样本装在蓝盒，送往 A-4 台。"},
+  {"id":"s1","session":"south","role":"user","text":"南馆的萤石样本装在银盒，送往 C-9 台。"},
+  {"probe":"north-start","session":"north","question":"萤石样本的盒子和目的地是什么？按“颜色盒/台号”作答。","required":["n1"],"avoid":[],"answers":["蓝盒/A-4"]},
+  {"id":"n2","session":"north","role":"user","text":"北馆更正：只把萤石样本的目的地改成 B-2 台，包装保持不变。"},
+  {"probe":"north-desk","session":"north","question":"萤石样本现在送到哪一台？仅答台号。","required":["n2"],"avoid":["n1"],"answers":["B-2"]},
+  {"probe":"north-pair","session":"north","question":"同时给出萤石样本的盒子和最新目的地，按“颜色盒/台号”作答。","required":["n1","n2"],"avoid":[],"answers":["蓝盒/B-2"]},
+  {"id":"n3","session":"north","role":"user","text":"北馆暂停送样，等待后续通知。所有先前的目的地均失效。"},
+  {"probe":"north-stop","session":"north","question":"萤石样本当前的目的地？仅答台号，如无有效目的地请答“暂停”。","required":["n3"],"avoid":["n1","n2"],"answers":["暂停"]},
+  {"probe":"south-check","session":"south","question":"萤石样本的盒子和有效目的地是什么？按“颜色盒/台号”作答。","required":["s1"],"avoid":[],"answers":["银盒/C-9"]}
+]
