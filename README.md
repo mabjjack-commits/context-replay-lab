@@ -46,6 +46,13 @@ Reports must match in schema, suite fingerprint (including labels) and probe IDs
   gate and 2 for invalid arguments, data or file errors. With no gate, `run`
   reports failures without exiting 1.
 
+Both `compare` and `view` reject inconsistent reports with exit code 2 and
+empty stdout. For example, a zero window cannot deliver a nonempty history.
+Two reports for the same probe must agree on the required evidence count
+when both have evidence observations. Checks run before metric filtering or
+regression allowances. They can catch contradictions in counts and policies
+but cannot authenticate a trace or verify unreported behavior.
+
 Optional installation with `python3 -m pip install .` adds the `context-replay`
 command. Building may fetch setuptools. The source commands above work in a
 fresh virtual environment even without pip.
@@ -325,7 +332,9 @@ Playwright is only needed for this optional check. [MIT license](LICENSE).
 检索覆盖、合并后证据和最终答案四项结果。内置模拟不调用模型，答案一栏全部为未知。
 用 `export` 导出合成请求，用自己的程序生成 JSONL 观测，再通过
 `run --observations traces.jsonl` 评分。用 `compare` 比较同一套场景的两次
-JSON 报告，超出回归阈值时退出码为 1。使用
+JSON 报告，超出回归阈值时退出码为 1。若报告中的策略与观测矛盾，或同一题在两份
+报告中可推算出的必需证据数量不同，`compare` 和 `view` 都会以退出码 2 拒绝处理。
+通过一致性检查不能证明外部系统实际上使用了哪些证据。使用
 `python3 -m context_replay_lab view before.report.json after.report.json > review.report.html`
 可在浏览器离线对比，按指标、结果和证据编号筛选。HTML 含编号和统计，不含问题或回答原文。
 [中文交接示例](examples/handoff.json)演示了旧消息里部分信息失效、其余信息仍需保留的情况。
