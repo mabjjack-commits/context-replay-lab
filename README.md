@@ -50,11 +50,109 @@ Optional installation with `python3 -m pip install .` adds the `context-replay`
 command. Building may fetch setuptools. The source commands above work in a
 fresh virtual environment even without pip.
 
+## Replay a trajectory with real feedback
+
+Use **trajectory** for a question like “repeat the code you chose.” Each reply
+becomes an assistant message in the next turn of that session. Plain `run`
+and `export` still test independent prefixes. They never append probe responses.
+
+### Reproduce a stale correction
+
+```sh
+python3 -m context_replay_lab trajectory demo --adapter first --require-pass answer --format json > first.report.json
+python3 -m context_replay_lab trajectory demo --adapter stale --format json > stale.report.json
+python3 -m context_replay_lab view first.report.json stale.report.json > lots.report.html
+python3 -m context_replay_lab compare first.report.json stale.report.json
+```
+
+The last command intentionally exits 1. Seven turns alternate between two depots.
+The `first` and `last` selectors choose different valid lots. Both must repeat
+their own choices. The deliberately faulty `stale` selector retrieves an earlier
+reply at `north-edit` and ignores replacement notice `n2`. Retrieval and answer
+regress together. At `north-confirm` it repeats its **actual wrong reply** and
+passes that local consistency check. The correction failure still counts.
+Use `--window 0` to reproduce dropped history or `--require-pass history` to
+fail a build on any missing input. The selectors are small deterministic rules
+for the depot vocabulary, with no model calls.
+
+### Connect your own client one turn at a time
+
+A trusted controller keeps the labeled suite and JSONL replies private.
+Only pass the single request returned by `next` to the adapter. For a first
+request, omit `--replies`. Then repeat with the accumulated prefix until
+`{"done": true}`. Each invocation reads a finite file or stdin through EOF.
+
+```sh
+python3 -m context_replay_lab trajectory next
+python3 -m context_replay_lab trajectory demo --adapter last --format jsonl > lots.jsonl
+head -n 2 lots.jsonl | python3 -m context_replay_lab trajectory next --replies -
+python3 -m context_replay_lab trajectory score --replies lots.jsonl --require-pass answer
+```
+
+The third command reconstructs turn 3. Only north's history appears, including
+the selected `LIME-3` from turn 1. The example uses demo replies to make this
+easy to try. In your controller replace them with outputs from your system.
+
+| Request field | Meaning |
+|---|---|
+| `protocol`, `turn`, `session` | Wire version, one-based global turn, synthetic routing key |
+| `messages` | Ordered prior messages for this session only, each with `id`, `role`, `text` |
+| `question` | Current question, separate from history |
+| `request_id` | Fingerprint of this request, window setting and previous same-session reply chain |
+
+Return one JSON object per line in global turn order. Copy the actual turn
+and request ID from the request. A Python controller can build a reply with
+`{"turn": r["turn"], "request_id": r["request_id"], "answer": output}`.
+Append each reply exactly once. Optional `retrieved` lists unique, earlier
+IDs in this session, including IDs outside the delivered window if your
+system has memory. Missing or null means unobserved. An empty list records
+zero hits. No other fields are accepted. A blank answer is invalid here.
+
+* **Closed loop** means each new answer is generated from the current request
+  before asking for the next one. The demo does this internally. A controller
+  using `next` can do the same. A changed answer invalidates subsequent
+  same-session request IDs, even if the answer has fallen outside the window.
+* **Offline scoring** with `score` reconstructs requests from a complete
+  transcript. It rejects missing, extra, duplicate, stale, out-of-order or
+  cross-session records. It cannot attest how a client actually ran.
+  History measures what the harness supplies. Retrieval is self-reported.
+  No metric proves grounding or detects private memory inside an adapter.
+* Send each session to isolated adapter state. The global turn reveals timing,
+  but no foreign messages, answer key, probe name, grades or future text are
+  sent in a request. Keep the suite, controller, transcript and reports out
+  of the adapter's filesystem and prompts. This CLI neither launches arbitrary
+  executables nor provides a process sandbox.
+* The trajectory report schema is `context-replay-lab/trajectory-report-v1`.
+  `compare` and `view` require matching modes and suites. The suite digest
+  includes the labels. A separate transcript digest identifies the reply
+  path even when outcome counts match. Digests detect drift and can reveal
+  guesses about low-entropy data. Use synthetic data exclusively.
+
+### Author a trajectory
+
+Start with `python3 -m context_replay_lab trajectory suite > timeline.json`.
+Use the same `--suite timeline.json` and `--window N` for every step, including
+scoring. Omit the window to deliver the full current session. A numeric window
+keeps the last N messages before the question. Each answered turn K appends
+the user question as `turn-K-q` and the assistant reply as `turn-K-a`.
+The `turn-` prefix is reserved. Standard probe fields are described under
+[Write a scenario](#write-a-scenario). For a dynamic check, replace `answers`
+with `"copy": "turn-1-a"` and include that ID in `required`. It must name an
+earlier generated answer in the same session. Exact matching uses the normal
+case folding and trimming rules.
+
+Trajectory limits are 256 KiB of suite JSON, 256 events including up to 64
+probes, 64 IDs per label list, 64 accepted alternatives, 4,096 characters per
+message, question or answer and 64 KiB per JSONL reply including the newline.
+Windows range from 0 to 320 messages. Keep raw JSONL private. Reports contain
+IDs, policy information, digests and metrics only.
+
 ## Open an offline report
 
 Render a JSON run on its own or put two runs side by side. The viewer accepts
-the v1 JSON reports emitted by version 0.1.0 too. Use the full output of
-`run --format json` as input, not the change list from `compare`.
+the v1 JSON reports emitted by version 0.1.0 too. Use a full JSON report
+from `run`, `trajectory demo` or `trajectory score`. A `compare` change list
+does not contain the original results.
 
 ```sh
 python3 -m context_replay_lab run --window 100 --top-k 1 --format json > wide.report.json
@@ -206,7 +304,7 @@ sampling settings and adapter revision alongside reports. Fingerprints detect
 input drift, not tampering. A prefix export repeats history at every probe, so
 large custom suites may generate large files. Use trusted, bounded input.
 
-The CLI makes no network calls and runs no adapter code. Requests contain
+The CLI makes no network calls and never loads external adapter code. Requests contain
 full message text and traces can contain answers. Use synthetic data only.
 Reports omit raw questions and answers but can expose IDs. Review artifacts
 before sharing and keep any external adapter's data handling in mind.
@@ -231,4 +329,11 @@ JSON 报告，超出回归阈值时退出码为 1。使用
 `python3 -m context_replay_lab view before.report.json after.report.json > review.report.html`
 可在浏览器离线对比，按指标、结果和证据编号筛选。HTML 含编号和统计，不含问题或回答原文。
 [中文交接示例](examples/handoff.json)演示了旧消息里部分信息失效、其余信息仍需保留的情况。
-JSONL 请求含所有会话的原文，请只用合成数据。
+独立模式 `export` 导出的请求含所有会话的原文，请只用合成数据。
+
+需要测试上一轮真实回复怎样影响下一轮时，运行
+`python3 -m context_replay_lab trajectory demo --adapter stale`。两个仓库交错选货，
+旧记录导致更正失败，下一轮仍可能准确复述这个错误选择。
+`trajectory next` 每次只输出当前会话的一个请求。由可信控制器保存回包，
+再把新请求送给隔离的适配器，就能完成闭环。`trajectory score` 只按已提供的完整
+回包重建时间线，不能证明模型真正使用了哪些证据。回包、标注和原文请勿共享。
