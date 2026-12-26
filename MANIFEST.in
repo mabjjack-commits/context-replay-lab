@@ -1,0 +1,4 @@
+include LICENSE README.md pyproject.toml
+include examples/adapter.py examples/handoff.json
+include tests/test_*.py tests/browser_check.py tests/check_distribution.py
+include context_replay_lab/viewer.css context_replay_lab/viewer.js
