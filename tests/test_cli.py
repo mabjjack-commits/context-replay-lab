@@ -70,6 +70,19 @@ class CliTests(unittest.TestCase):
             "regressions"], 5)
         self.assertIn("0 regressions", invoke("compare", before, after, "--metric", "answer"))
 
+    def test_compare_allowance_is_single_use_but_metrics_accumulate(self):
+        a = self.write("before", invoke("run", "--window", "100", "--format", "json"))
+        b = self.write("after", invoke("run", "--window", "2", "--format", "json"))
+        args = ("compare", a, b, "--metric", "answer", "--metric=history")
+        self.assertIn("5 regressions", invoke(*args, "--allow=4", code=1))
+        self.assertIn("5 regressions", invoke(*args, "--allow", "5"))
+        for flags in (("--allow", "4", "--allow=5"), ("--all=5", "--allow", "4"),
+                      ("--allow=0", "--allow=0")):
+            with self.subTest(flags=flags):
+                self.assertIn("only once", invoke(*args, *flags, code=2))
+        invoke("run", "--require-pass", "answer", "--require-pass", "available",
+               "--top-k", "2", code=1)
+
     def test_compare_rejects_different_gap(self):
         a = self.write("a", invoke("run", "--format", "json"))
         b = self.write("b", invoke("run", "--format", "json", "--gap", "1"))
