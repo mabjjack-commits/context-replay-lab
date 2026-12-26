@@ -35,6 +35,8 @@ python3 -m context_replay_lab compare before.report.json after.report.json --met
 
 The last command intentionally exits **1** with five history regressions.
 Try `--allow 5` to accept five, or `--format json` for machine-readable changes.
+Supply `--allow` at most once. Repeating it exits 2 before reading either
+report. You can still repeat `--metric` to include several metrics.
 Without `--metric`, all four metrics count. Improvements never cancel regressions.
 Reports must match in schema, suite fingerprint (including labels) and probe IDs.
 
@@ -56,6 +58,105 @@ but cannot authenticate a trace or verify unreported behavior.
 Optional installation with `python3 -m pip install .` adds the `context-replay`
 command. Building may fetch setuptools. The source commands above work in a
 fresh virtual environment even without pip.
+
+## Compare retention strategies under one budget
+
+Use `budget` before sending a prompt. Give each message a cost and an additive
+priority. The planner selects whole units and records why it dropped the
+others. Supply your own token counts if useful. The examples use fictional
+costs. Reserve space for output and any other overhead before setting the limit.
+
+```sh
+python3 -m context_replay_lab budget run
+python3 -m context_replay_lab budget example correction > case.json
+python3 -m context_replay_lab budget run --input case.json --format json > budget.report.json
+python3 -m context_replay_lab budget run --case long --limit 10 --strategy density --strategy exact
+```
+
+The default `conflict` case reserves one unit for policy and leaves ten for
+the ferry assignment. A two-message tool call and a shorter summary compete
+for one slot. The original result and the route are needed for the ID check.
+
+| Strategy | Spent of 11 | Priority | Gap to exact | Missing IDs |
+|---|---:|---:|---:|---|
+| recent | 11 | 13 | 7 | result, route |
+| density | 8 | 15 | 5 | result |
+| exact | 11 | 20 | 0 | none |
+
+In the exact plan, forcing the summary (`brief`) would lower the best possible
+priority by 5. Forcing the paint archive (`aside`) would cost 7. Each
+`forced_loss` is a separate reallocation with all other options free to change.
+Zero means another optimal score was possible. A null value means the unit was
+selected, infeasible to force, or the strategy was a heuristic.
+
+Try `--case correction`. The newest instruction retires the old bay and its
+map. Exact maximizes priority but misses the table requirement. Recent keeps
+it. In `--case long`, 96 routine log entries push the early batch code out of
+the recent plan. **Priority measures the supplied objective.** The optional
+evidence check scores retained IDs only. No tokenizer or model runs.
+
+### Write a budget case
+
+Use one synthetic session per UTF-8 JSON document, oldest message first.
+Read with `--input FILE` or `--input -` for stdin. This example fits the complete
+tool exchange because a mandatory member pins the whole group.
+
+```json
+{
+  "schema": "context-replay-lab/budget-v1",
+  "limit": 5,
+  "messages": [
+    {"id": "ask", "cost": 2, "priority": 1, "group": "lookup"},
+    {"id": "reply", "cost": 3, "priority": 5, "group": "lookup", "must_keep": true},
+    {"id": "aside", "cost": 1, "priority": 1}
+  ],
+  "check": {"required": ["reply"], "avoid": []}
+}
+```
+
+- Each message needs a unique `id`, positive integer `cost` and nonnegative
+  integer `priority`. Optional `text` is descriptive only (1–2,048 characters).
+  IDs, group names and choice names follow the same ID syntax as replay suites.
+- Equal `group` values bind messages together, even across intervening turns.
+  Costs and priorities sum. A standalone message is its own unit. Recency
+  follows the last member. The output `kept` list preserves input order.
+- `choice` permits at most one unit with that value. Members of a group must
+  agree on it. `must_keep: true` reserves the entire unit before selection.
+- `supersedes` lists earlier message IDs. One retired member excludes the
+  whole group, even if the correction is later dropped. Mark a correction
+  mandatory to ensure it survives. A group cannot retire itself.
+- Optional `check` contains disjoint `required` and `avoid` ID lists. They affect
+  scoring only. An omitted check scores unknown. An empty check with both
+  lists present and empty passes.
+
+`recent` tries newest units first. `density` ranks by exact priority/cost
+ratio, breaking ties by recency. Both skip a unit that cannot fit and keep
+looking. `exact` uses multiple-choice knapsack to maximize total priority,
+then minimize spend, then prefer the newest differing unit. Its prefix and
+suffix tables compute all forced losses in O(units × (limit + 1)) time and
+space. Exact accepts at most **128 units and a limit of 8,192**, including
+mandatory and retired units. Larger cases require explicit heuristics, e.g.
+`--strategy recent --strategy density`. Without exact, `gap` is null.
+
+The CLI accepts up to 512 KiB, 1–1,024 messages and integer costs, priorities
+and limits up to 1,000,000 per field. `--limit` overrides the case limit.
+The `budget-report-v1` JSON includes a fingerprint of the case with its
+effective limit, IDs, costs and decisions. It omits message text. Use this
+side-by-side report directly. The existing `view` and `compare` commands
+accept replay reports only.
+
+For CI, `--max-gap 5` exits 1 if any selected heuristic loses more than five
+priority points (requires exact and a heuristic). `--require-evidence` exits
+1 on fail or unknown for any selected strategy. Both gates keep the report.
+Invalid input, an oversized exact problem, conflicting mandatory choices
+or an infeasible mandatory cost exit 2 with no report.
+
+Only `--strategy` may repeat in `budget run`. Duplicate gates, limits, inputs,
+case names or formats exit 2 before loading the case, even for identical
+values. This includes mixed spellings such as `--max-gap 4 --max-gap=5`
+and unambiguous abbreviations. For example, the default density plan has
+a gap of 5 against exact. A single `--max-gap 4` fails and `--max-gap=5`
+passes when you select `--strategy density --strategy exact` together.
 
 ## Replay a trajectory with real feedback
 
@@ -346,3 +447,27 @@ JSON 报告，超出回归阈值时退出码为 1。若报告中的策略与观�
 `trajectory next` 每次只输出当前会话的一个请求。由可信控制器保存回包，
 再把新请求送给隔离的适配器，就能完成闭环。`trajectory score` 只按已提供的完整
 回包重建时间线，不能证明模型真正使用了哪些证据。回包、标注和原文请勿共享。
+
+### 固定预算下如何取舍
+
+运行 `python3 -m context_replay_lab budget run`，对比最近优先、优先级与成本之比贪心、
+精确求解。默认案例预算为 11，三种策略分别得到 13、15、20 分。精确方案中，
+若强制保留摘要 `brief`，重新分配预算后的最高分会少 5 分。成本由调用方提供，
+示例使用虚构单位。工具不调用分词器或模型，优先级总分不能代表回答正确率。
+
+```sh
+python3 -m context_replay_lab budget example correction > case.json
+python3 -m context_replay_lab budget run --input case.json --format json
+```
+
+每份文件只放一个合成会话，按时间从早到晚排列。`group` 整组取舍，`choice` 同名
+最多选一组，`must_keep` 固定整组，`supersedes` 使旧记录所在组永久失效。
+`check` 只在选择后检查证据。用 `--case correction` 可看到最高分方案漏掉必需记录，
+用 `--case long` 可看到早期事实被近期日志挤出。精确求解上限为 128 组和 8,192
+预算单位，超出时可指定 `--strategy recent --strategy density`。必保项不可行时
+返回 2，不输出部分方案。`--max-gap` 和 `--require-evidence` 门槛未达标时返回 1。
+
+`budget run` 只有 `--strategy` 可以重复。重复指定门槛、预算、输入、案例或格式时，
+程序会在读取案例前以退出码 2 拒绝执行，即使两次值相同，或混用空格、等号和无歧义缩写。
+例如 `--max-gap 4 --max-gap=5` 不能覆盖原门槛。`compare` 的 `--allow` 也只能指定一次。
+`--metric` 和 `--require-pass` 仍可重复指定多个指标。
