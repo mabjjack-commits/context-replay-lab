@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "context-replay-lab"
+version = "0.1.0"
+description = "Offline regression tests for agent context, retrieval and answers"
+requires-python = ">=3.9"
+readme = "README.md"
+license = {file = "LICENSE"}
+dependencies = []
+
+[project.scripts]
+context-replay = "context_replay_lab.cli:main"
+
+[tool.setuptools]
+packages = ["context_replay_lab"]
