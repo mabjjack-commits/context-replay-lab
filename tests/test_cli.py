@@ -52,6 +52,15 @@ class CliTests(unittest.TestCase):
         self.assertEqual(output, invoke("run", "--observations", self.write("traces", traces.stdout),
                                         "--format", "json"))
 
+    def test_empty_trace_is_unknown_and_fails_a_history_gate(self):
+        # A failed producer can leave an empty file. It does not prove retention.
+        empty = self.write("empty.jsonl", "")
+        args = ("run", "--observations", empty, "--format", "json")
+        report = invoke(*args)
+        self.assertEqual(report, invoke(*args, "--require-pass", "history", code=1))
+        for counts in json.loads(report)["summary"].values():
+            self.assertEqual(counts, {"pass": 0, "fail": 0, "unknown": 12})
+
     def test_partial_reordered_answers_and_gate(self):
         requests = [json.loads(line) for line in invoke("export").splitlines()]
         traces = "\n".join(json.dumps({"probe": r["probe"], "request_id": r["request_id"],
