@@ -15,6 +15,7 @@ REPORT = "context-replay-lab/trajectory-report-v1"
 ADAPTERS = ("first", "last", "stale")
 MAX_TURNS = 64
 MAX_EVENTS = 256
+MAX_LABELS = 64
 MAX_TEXT = 4096
 MAX_WINDOW = MAX_EVENTS + MAX_TURNS
 MAX_LINE = 65536
@@ -121,8 +122,8 @@ def validate(events):
                 and all(isinstance(a, str) and len(a) <= MAX_TEXT for a in template["answers"]),
                 "invalid or oversized trajectory probe")
         for key in ("required", "avoid"):
-            require(isinstance(event.get(key), list) and len(event[key]) <= 64,
-                    "expected at most 64 IDs per label list")
+            require(isinstance(event.get(key), list) and len(event[key]) <= MAX_LABELS,
+                    f"expected at most {MAX_LABELS} IDs per label list")
         expanded.append(template)
         session = event.get("session")
         generated.add(f"turn-{turn}-a")

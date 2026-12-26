@@ -2,7 +2,7 @@
 
 from .engine import METRICS, SCHEMA, STATES, summarize
 from .protocol import DIGEST, identifier, require, string_ids
-from .trajectory import ADAPTERS, MAX_TURNS, MAX_WINDOW, REPORT
+from .trajectory import ADAPTERS, MAX_EVENTS, MAX_LABELS, MAX_TURNS, MAX_WINDOW, REPORT
 
 
 def trajectory_description(policy):
@@ -73,26 +73,91 @@ def validate_policy(policy, size):
                 "invalid external policy")
 
 
+def validate_labels(*rows):
+    """A probe has one required set. No channel may flag a required ID as blocked."""
+    observed = [row[k] for row in rows for k in METRICS[:-1] if row[k]["status"] != "unknown"]
+    if observed:
+        required = observed[0]["hits"] + len(observed[0]["missing"])
+        missing = set().union(*(cell["missing"] for cell in observed))
+        blocked = set().union(*(cell["blocked"] for cell in observed))
+        require(all(cell["hits"] + len(cell["missing"]) == required for cell in observed)
+                and len(missing) <= required and missing.isdisjoint(blocked),
+                "inconsistent required evidence")
+
+
 def validate_union(row):
+    validate_labels(row)
     history, retrieval, available = (row[key] for key in METRICS[:-1])
-    observed = [cell for cell in (history, retrieval, available) if cell["status"] != "unknown"]
-    require(len({cell["hits"] + len(cell["missing"]) for cell in observed}) <= 1,
-            "inconsistent required counts")
     complete = history["status"] != "unknown" and retrieval["status"] != "unknown"
     require((available["status"] != "unknown") == complete, "inconsistent coverage status")
-    if complete:
-        require(set(available["missing"]) == set(history["missing"]) & set(retrieval["missing"])
-                and set(history["blocked"]) <= set(available["blocked"])
-                and set(available["blocked"]) <= set(history["blocked"] + retrieval["blocked"])
-                and max(history["observed"], retrieval["observed"]) <= available["observed"]
-                <= history["observed"] + retrieval["observed"], "inconsistent coverage details")
+    if not complete:
+        return
+    foreign = set(available["blocked"])
+    require(set(available["missing"]) == set(history["missing"]) & set(retrieval["missing"])
+            and set(history["blocked"]) <= foreign
+            and foreign <= set(history["blocked"] + retrieval["blocked"]),
+            "inconsistent coverage details")
+
+    # Required hits and foreign IDs already have known overlap. Only the
+    # remaining IDs (including stale, same-session distractors) can vary.
+    def remaining(cell):
+        return cell["observed"] - cell["hits"] - len(foreign.intersection(cell["blocked"]))
+
+    h, r, union = map(remaining, (history, retrieval, available))
+    require(max(h, r) <= union <= h + r, "inconsistent coverage counts")
 
 
-def indexed(report):
+def validate_telemetry(policy, rows):
+    """Check what can be inferred from the report, without replaying private traces."""
+    mode = policy["mode"]
+    if mode == "external":
+        # A record can omit every channel. Only informative rows give a lower bound.
+        observed = sum(any(row[k]["status"] != "unknown" for k in METRICS) for row in rows)
+        require(observed <= policy["observations"], "inconsistent observation count")
+        return
+
+    window = policy["window"]
+    reason = f"inconsistent {mode} telemetry"
+    for row in rows:
+        history, retrieval, available, answer = (row[key] for key in METRICS)
+        require(history["status"] != "unknown" and not history["blocked"]
+                and not available.get("blocked"), reason)
+        size = history["observed"]
+        require(window is None or size <= window, reason)
+        if window is None or size < window:
+            # An untrimmed session includes all required and retrievable messages.
+            require(not history["missing"] and available.get("observed", size) == size, reason)
+
+        if mode == "simulation":
+            top = policy["top_k"]
+            require(answer["status"] == "unknown"
+                    and (retrieval["status"] == "unknown") == (top is None)
+                    and retrieval.get("observed", 0) <= (top or 0), reason)
+            continue
+
+        # Even the last turn can see at most all non-probe events plus
+        # two generated messages for each earlier turn. Rows may be reordered.
+        limit = MAX_EVENTS - len(rows) + 2 * (len(rows) - 1)
+        require(answer["status"] != "unknown"
+                and history["hits"] + len(history["missing"]) <= MAX_LABELS
+                and len(retrieval.get("blocked", ())) <= MAX_LABELS
+                and all(cell["observed"] + len(cell["missing"]) <= limit
+                        for cell in (history, retrieval, available) if cell["status"] != "unknown"),
+                reason)
+        if policy["adapter"] is not None:
+            # The demo selects zero or one visible message. Supplied replies
+            # can omit retrieval or report memories outside the request window.
+            require(retrieval["status"] != "unknown" and retrieval["observed"] <= 1
+                    and available["observed"] == size, reason)
+
+
+def indexed(report, *, issue_limit=None):
     require(isinstance(report, dict) and report.get("schema") in (SCHEMA, REPORT)
             and isinstance(report.get("suite"), str) and DIGEST.fullmatch(report["suite"])
             and isinstance(report.get("results"), list) and report["results"],
             "invalid report or unsupported schema")
+    require(set(report) <= {"schema", "suite", "policy", "summary", "results"},
+            "unexpected report fields")
     policy = report.get("policy")
     if report["schema"] == REPORT:
         require(isinstance(policy, dict)
@@ -112,15 +177,16 @@ def indexed(report):
         for metric in METRICS:
             validate_cell(row[metric], metric)
         validate_union(row)
-        if report["schema"] == REPORT:
-            require(row["history"]["status"] != "unknown" and row["answer"]["status"] != "unknown"
-                    and (policy["window"] is None or row["history"]["observed"] <= policy["window"]),
-                    "inconsistent trajectory report")
         result[row["probe"]] = row
     expected = summarize(report["results"])
     require(report.get("summary") == expected and all(
         type(report["summary"][metric][state]) is int for metric in METRICS for state in STATES
     ), "inconsistent summary")
+    if issue_limit is not None:
+        issues = sum(len(row[key].get(kind, ())) for row in result.values()
+                     for key in METRICS[:-1] for kind in ("blocked", "missing"))
+        require(issues <= issue_limit, f"expected at most {issue_limit} evidence issues per report")
+    validate_telemetry(policy, report["results"])
     return result
 
 
@@ -131,6 +197,7 @@ def compare(before, after, metrics=METRICS):
             "different suites or probe sets")
     changes = []
     for name in sorted(old):
+        validate_labels(old[name], new[name])
         for metric in metrics:
             a = old[name][metric]["status"]
             b = new[name][metric]["status"]

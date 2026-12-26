@@ -41,28 +41,10 @@ def load_report(path):
 
 
 def checked(report):
-    require(isinstance(report, dict) and set(report) == {
-        "schema", "suite", "policy", "summary", "results"
-    }, "expected a v1 run report with no extra fields")
-    require(isinstance(report["results"], list) and len(report["results"]) <= MAX_PROBES,
+    require(isinstance(report, dict) and isinstance(report.get("results"), list)
+            and len(report["results"]) <= MAX_PROBES,
             f"expected an array of at most {MAX_PROBES} probes")
-    rows = indexed(report)
-    issues = sum(len(row[key].get(kind, ())) for row in rows.values()
-                 for key in METRICS[:-1] for kind in ("blocked", "missing"))
-    require(issues <= MAX_ISSUES, f"view supports up to {MAX_ISSUES} evidence issues per report")
-    policy = report["policy"]
-    if policy["mode"] == "simulation":
-        require(all(row["answer"]["status"] == "unknown" and
-                    row["history"]["status"] != "unknown" and
-                    row["history"]["observed"] <= policy["window"] and
-                    (row["retrieval"]["status"] == "unknown") == (policy["top_k"] is None) and
-                    row["retrieval"].get("observed", 0) <= (policy["top_k"] or 0)
-                    for row in rows.values()), "inconsistent simulation telemetry")
-    elif policy["mode"] == "external":
-        observed = sum(any(row[key]["status"] != "unknown" for key in METRICS)
-                       for row in rows.values())
-        require(observed <= policy["observations"], "inconsistent observation count")
-    return rows
+    return indexed(report, issue_limit=MAX_ISSUES)
 
 
 def describe(policy):
