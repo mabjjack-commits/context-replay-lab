@@ -65,3 +65,48 @@ def builtin(gap=32):
         probe("citation", "Basalt mass per archive ledger? Reply as <number> g [<message id>].",
               ["m13"], ["42 g [m13]"], ["m14"]),
     ]
+
+
+BUDGET_CASES = ("conflict", "correction", "long")
+
+
+def budget_case(name):
+    """Synthetic costs are illustrative units, independent of text length."""
+    from .budget import SCHEMA
+
+    def item(mid, cost, priority, note, **extra):
+        return dict(id=mid, cost=cost, priority=priority, text=note, **extra)
+
+    if name == "conflict":
+        limit = 11
+        messages = [
+            item("policy", 1, 0, "Keep the dispatch rules.", must_keep=True),
+            item("request", 2, 6, "Check ferry capacity.", group="call", choice="detail"),
+            item("result", 4, 6, "Ferry capacity is 48.", group="call", choice="detail"),
+            item("route", 4, 8, "Use the western crossing."),
+            item("brief", 3, 7, "Ferry has space.", choice="detail"),
+            item("aside", 7, 6, "Archive of paint samples."),
+        ]
+        required, avoid = ["result", "route"], []
+    elif name == "correction":
+        limit = 7
+        messages = [
+            item("old", 1, 90, "Meet at bay C.", group="draft"),
+            item("map", 1, 9, "Directions to bay C.", group="draft"),
+            item("poster", 5, 8, "Volunteers designed a poster."),
+            item("terms", 5, 7, "Bring two folding tables."),
+            item("update", 2, 2, "Correction: meet at bay F.", supersedes=["old"], must_keep=True),
+        ]
+        required, avoid = ["terms", "update"], ["old", "map"]
+    elif name == "long":
+        limit = 10
+        messages = [
+            item("batch", 6, 18, "Batch code is RIVER-34."),
+            *(item(f"log-{i}", 1, 1, f"Routine check {i}.") for i in range(96)),
+            item("query", 2, 0, "Repeat the batch code.", must_keep=True),
+        ]
+        required, avoid = ["batch"], []
+    else:
+        raise ValueError("unknown budget case")
+    return {"schema": SCHEMA, "limit": limit, "messages": messages,
+            "check": {"required": required, "avoid": avoid}}

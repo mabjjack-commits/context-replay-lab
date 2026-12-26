@@ -5,11 +5,22 @@ import json
 import sys
 from pathlib import Path
 
-from . import trajectory
+from . import budget, trajectory
 from .engine import METRICS, run
 from .protocol import checkpoints, decode, observations
 from .report import compare, markdown
-from .scenarios import builtin
+from .scenarios import BUDGET_CASES, budget_case, builtin
+
+
+class StoreOnce(argparse.Action):
+    """Reject overrides after argparse resolves abbreviations and equals syntax."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = vars(namespace).setdefault("_single_use", set())
+        if self.dest in seen:
+            raise argparse.ArgumentError(self, "may be supplied only once")
+        seen.add(self.dest)
+        setattr(namespace, self.dest, self.const if self.nargs == 0 else values)
 
 
 def nonnegative(value):
@@ -59,6 +70,22 @@ def parser():
             action.add_argument("--format", choices=formats, default="md")
             action.add_argument("--require-pass", choices=METRICS, action="append", default=[],
                                 help="fail on any fail or unknown in this metric")
+    packing = commands.add_parser("budget", help="compare retention strategies at a fixed cost")
+    actions = packing.add_subparsers(dest="action", required=True)
+    example = actions.add_parser("example", help="print a synthetic budget case")
+    example.add_argument("case", choices=BUDGET_CASES, nargs="?", default="conflict")
+    plan = actions.add_parser("run", help="compare all strategies or a selected subset")
+    source = plan.add_mutually_exclusive_group()
+    source.add_argument("--case", action=StoreOnce, choices=BUDGET_CASES, default="conflict")
+    source.add_argument("--input", action=StoreOnce, type=Path, help="budget JSON file or - for stdin")
+    plan.add_argument("--limit", action=StoreOnce, type=nonnegative, help="override the supplied budget")
+    plan.add_argument("--strategy", action="append", choices=budget.STRATEGIES,
+                      help="repeat to run several strategies (default all)")
+    plan.add_argument("--format", action=StoreOnce, choices=["json", "md"], default="md")
+    plan.add_argument("--require-evidence", action=StoreOnce, nargs=0, const=True, default=False,
+                      help="exit 1 for any missing, blocked or unobserved evidence check")
+    plan.add_argument("--max-gap", action=StoreOnce, type=nonnegative,
+                      help="exit 1 when a heuristic loses more priority than allowed against exact")
     view = commands.add_parser("view", help="render one or two JSON reports as offline HTML")
     view.add_argument("report", type=Path, help="single report or baseline (- for stdin)")
     view.add_argument("candidate", type=Path, nargs="?", help="optional second report (- for stdin)")
@@ -66,7 +93,8 @@ def parser():
     diff.add_argument("before", type=Path)
     diff.add_argument("after", type=Path)
     diff.add_argument("--metric", choices=METRICS, action="append", help="limit scope (repeatable)")
-    diff.add_argument("--allow", type=nonnegative, default=0, help="allowed probe-metric regressions")
+    diff.add_argument("--allow", action=StoreOnce, type=nonnegative, default=0,
+                      help="allowed probe-metric regressions")
     diff.add_argument("--format", choices=["json", "text"], default="text")
     return root
 
@@ -126,7 +154,27 @@ def sequential(args, root):
     return emit_report(args, report)
 
 
+def pack(args, root):
+    if args.action == "example":
+        pretty(budget_case(args.case))
+        return 0
+    strategies = args.strategy or budget.STRATEGIES
+    if args.max_gap is not None and ("exact" not in strategies or len(set(strategies)) < 2):
+        root.error("--max-gap requires exact and a heuristic")
+    case = budget.load(args.input) if args.input else budget_case(args.case)
+    report = budget.run(case, limit=args.limit, strategies=strategies)
+    if args.format == "json":
+        pretty(report)
+    else:
+        print(budget.markdown(report))
+    return int(any((args.require_evidence and row["evidence"]["status"] != "pass")
+                   or (args.max_gap is not None and row["gap"] > args.max_gap)
+                   for row in report["results"]))
+
+
 def execute(args, root):
+    if args.command == "budget":
+        return pack(args, root)
     if args.command == "trajectory":
         return sequential(args, root)
     if args.command == "view":
