@@ -9,7 +9,7 @@ from . import budget, trajectory
 from .engine import METRICS, run
 from .protocol import checkpoints, decode, observations
 from .report import compare, markdown
-from .scenarios import BUDGET_CASES, budget_case, builtin
+from .scenarios import BUDGET_CASES, budget_case, budget_replay_example, builtin
 
 
 class StoreOnce(argparse.Action):
@@ -86,6 +86,18 @@ def parser():
                       help="exit 1 for any missing, blocked or unobserved evidence check")
     plan.add_argument("--max-gap", action=StoreOnce, type=nonnegative,
                       help="exit 1 when a heuristic loses more priority than allowed against exact")
+    fixture = actions.add_parser("replay-example", help="print the replay suite or its cost policy")
+    fixture.add_argument("part", choices=("suite", "policy"))
+    replay = actions.add_parser("replay", help="score budgeted histories at replay probes")
+    replay.add_argument("--suite", action=StoreOnce, type=Path, help="independent replay suite")
+    replay.add_argument("--policy", action=StoreOnce, type=Path, help="cost metadata by message ID")
+    replay.add_argument("--limit", action=StoreOnce, type=nonnegative, help="override every probe limit")
+    replay.add_argument("--strategy", action="append", choices=budget.STRATEGIES,
+                        help="repeat to compare strategies (default all)")
+    replay.add_argument("--format", action=StoreOnce, choices=["json", "md", "observations"],
+                        default="md", help="observations exports one strategy as history JSONL")
+    replay.add_argument("--require-evidence", action=StoreOnce, nargs=0, const=True, default=False,
+                        help="exit 1 if any probe misses required or retains avoided evidence")
     view = commands.add_parser("view", help="render one or two JSON reports as offline HTML")
     view.add_argument("report", type=Path, help="single report or baseline (- for stdin)")
     view.add_argument("candidate", type=Path, nargs="?", help="optional second report (- for stdin)")
@@ -154,7 +166,40 @@ def sequential(args, root):
     return emit_report(args, report)
 
 
+def replay_budget(args, root):
+    from . import budget_replay
+
+    if bool(args.suite) != bool(args.policy):
+        root.error("supply both --suite and --policy or neither")
+    if args.suite == args.policy == Path("-"):
+        root.error("only one input may use stdin")
+    export = args.format == "observations"
+    if export and (args.require_evidence or len(args.strategy or []) != 1):
+        root.error("observations requires a single --strategy and no evidence gate")
+    if args.suite:
+        events, policy = budget.load(args.suite), budget.load(args.policy)
+    else:
+        events, policy = budget_replay_example()
+    report = budget_replay.run(events, policy, limit=args.limit, observations=export,
+                               strategies=args.strategy or budget.STRATEGIES)
+    if export:
+        for record in report:
+            print(json.dumps(record))
+        return 0
+    if args.format == "json":
+        pretty(report)
+    else:
+        print(budget_replay.markdown(report))
+    return int(args.require_evidence and any(r["fail"] for r in report["summary"].values()))
+
+
 def pack(args, root):
+    if args.action == "replay-example":
+        events, policy = budget_replay_example()
+        pretty(events if args.part == "suite" else policy)
+        return 0
+    if args.action == "replay":
+        return replay_budget(args, root)
     if args.action == "example":
         pretty(budget_case(args.case))
         return 0

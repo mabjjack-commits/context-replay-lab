@@ -110,3 +110,40 @@ def budget_case(name):
         raise ValueError("unknown budget case")
     return {"schema": SCHEMA, "limit": limit, "messages": messages,
             "check": {"required": required, "avoid": avoid}}
+
+
+def budget_replay_example():
+    """A correction, a packing tradeoff and a tool exchange on interleaved timelines."""
+    from .budget_replay import POLICY
+
+    events = [
+        message("r1", "The pottery class meets in room 14.", "class"),
+        message("t1", "Museum pickup is at 09:40.", "van"),
+        probe("original-room", "Where is pottery?", ["r1"], ["14"], session="class"),
+        message("r2", "Room change: pottery now meets in room 27.", "class"),
+        message("t2", "The driver needs permit P9.", "van"),
+        message("r3", "There are spare aprons.", "class"),
+        probe("current-room", "Which room should I go to now?", ["r2"], ["27"],
+              ["r1"], session="class"),
+        probe("room-audit", "Which room changed to which?", ["r1", "r2"], ["14 to 27"],
+              session="class"),
+        message("u1", "Look up the salinity of sample S6.", "lab"),
+        message("t3", "Last week's parking invoice was filed.", "van"),
+        probe("pickup", "When is pickup and which permit?", ["t1", "t2"], ["09:40 P9"],
+              session="van"),
+        message("u2", "Reading: 31 ppt.", "lab", "assistant"),
+        message("u3", "Preserve the sample identifier in the answer.", "lab", "system"),
+        message("u4", "The backup meter is charging.", "lab"),
+        probe("sample", "Report the sample and reading.", ["u1", "u2"], ["S6 31 ppt"],
+              session="lab"),
+    ]
+    costs = {
+        "r1": {"cost": 3, "priority": 12}, "r2": {"cost": 4, "priority": 5},
+        "r3": {"cost": 4, "priority": 4}, "t1": {"cost": 5, "priority": 11},
+        "t2": {"cost": 3, "priority": 7}, "t3": {"cost": 4, "priority": 10},
+        "u1": {"cost": 2, "priority": 4, "group": "reading"},
+        "u2": {"cost": 4, "priority": 8, "group": "reading"},
+        "u3": {"cost": 2, "priority": 0, "must_keep": True},
+        "u4": {"cost": 5, "priority": 8},
+    }
+    return events, {"schema": POLICY, "limit": 8, "messages": costs}
