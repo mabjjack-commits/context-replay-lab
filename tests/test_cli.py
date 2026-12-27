@@ -15,6 +15,8 @@ def invoke(*args, stdin="", code=0):
                           input=stdin, capture_output=True, text=True, cwd=ROOT, timeout=15)
     if proc.returncode != code or "Traceback" in proc.stderr:
         raise AssertionError((proc.returncode, proc.stderr))
+    if code == 2 and proc.stdout:
+        raise AssertionError("invalid inputs must leave stdout empty")
     return proc.stderr if code == 2 else proc.stdout
 
 
@@ -91,6 +93,54 @@ class CliTests(unittest.TestCase):
                 self.assertIn("only once", invoke(*args, *flags, code=2))
         invoke("run", "--require-pass", "answer", "--require-pass", "available",
                "--top-k", "2", code=1)
+
+    def test_second_observations_file_cannot_hide_bad_evidence(self):
+        suite = self.write("desk.json", json.dumps([
+            {"session": "annex", "id": "old", "role": "user", "text": "Desk 8."},
+            {"session": "annex", "id": "edit", "role": "user", "text": "Use desk 12 instead."},
+            {"session": "annex", "probe": "desk", "question": "Which desk?",
+             "required": ["edit"], "avoid": ["old"], "answers": ["12"]},
+        ]))
+        request = json.loads(invoke("export", "--suite", suite))
+        trace = dict(probe="desk", request_id=request["request_id"], answer="12",
+                     history=["edit"], retrieved=["edit"])
+        clean = self.write("clean.jsonl", json.dumps(trace))
+        args = ("run", "--suite", suite, "--require-pass", "history",
+                "--require-pass", "retrieval", "--format", "json")
+        invoke(*args, "--observations", clean)
+        for metric, data in (("history", dict(trace, history=[])),
+                             ("retrieval", dict(trace, retrieved=["edit", "old"]))):
+            with self.subTest(metric=metric):
+                bad = self.write("bad.jsonl", json.dumps(data))
+                report = json.loads(invoke(*args, "--observations", bad, code=1))
+                self.assertEqual(report["results"][0][metric]["status"], "fail")
+                for first, second in ((bad, clean), (clean, bad)):
+                    error = invoke(*args, "--observations", first, "--obs=" + second, code=2)
+                    self.assertIn("only once", error)
+
+    def test_single_value_inputs_are_checked_before_reading_or_exporting(self):
+        for args in (
+            ("suite", "--gap=32", "--gap", "32"),
+            ("export", "--suite", "missing", "--su=examples/handoff.json"),
+            ("run", "--window", "1", "--win=100", "--require-pass", "history"),
+            ("run", "--top-k=0", "--top-k", "2"),
+            ("run", "--format", "md", "--format=json"),
+            ("trajectory", "demo", "--adapter=stale", "--ad", "first", "--require-pass", "answer"),
+            ("trajectory", "next", "--window=0", "--window=4"),
+            ("trajectory", "next", "--suite", "missing", "--suite=other"),
+            ("trajectory", "score", "--replies", "missing", "--rep=-"),
+            ("compare", "a", "b", "--format=text", "--format", "json"),
+        ):
+            with self.subTest(args=args):
+                self.assertIn("only once", invoke(*args, code=2))
+
+    def test_explicit_default_gap_conflicts_with_custom_suite(self):
+        for command in ("run", "export"):
+            self.assertEqual(invoke(command), invoke(command, "--gap=32"))
+            suite = ("--suite", "examples/handoff.json")
+            for flags in (("--gap=32", *suite), (*suite, "--gap", "32")):
+                with self.subTest(command=command, flags=flags):
+                    invoke(command, *flags, code=2)
 
     def test_compare_rejects_different_gap(self):
         a = self.write("a", invoke("run", "--format", "json"))
