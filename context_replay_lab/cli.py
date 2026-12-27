@@ -40,15 +40,21 @@ def parser():
     ]:
         command = commands.add_parser(name, help=help_text)
         source = command.add_mutually_exclusive_group()
-        source.add_argument("--gap", type=nonnegative, default=32,
+        # Older argparse versions can treat an explicit integer equal to
+        # the default as omitted when checking mutual exclusion.
+        source.add_argument("--gap", action=StoreOnce, type=nonnegative,
                             help="built-in filler messages (default 32, max 10000)")
         if name != "suite":
-            source.add_argument("--suite", type=Path, help="use a labeled JSON suite")
+            source.add_argument("--suite", action=StoreOnce, type=Path,
+                                help="use a labeled JSON suite")
         if name == "run":
-            command.add_argument("--window", type=nonnegative, help="last N messages (default 4)")
-            command.add_argument("--top-k", type=nonnegative, help="retrieve at most K messages")
-            command.add_argument("--observations", type=Path, help="score JSONL file or - for stdin")
-            command.add_argument("--format", choices=["json", "md"], default="md")
+            command.add_argument("--window", action=StoreOnce, type=nonnegative,
+                                 help="last N messages (default 4)")
+            command.add_argument("--top-k", action=StoreOnce, type=nonnegative,
+                                 help="retrieve at most K messages")
+            command.add_argument("--observations", action=StoreOnce, type=Path,
+                                 help="score JSONL file or - for stdin")
+            command.add_argument("--format", action=StoreOnce, choices=["json", "md"], default="md")
             command.add_argument("--require-pass", choices=METRICS, action="append", default=[],
                                  help="fail on any fail or unknown in this metric (repeatable)")
     sequential = commands.add_parser("trajectory", help="replay generated replies in session order")
@@ -58,16 +64,19 @@ def parser():
                           ("next", "emit only the next unlabeled request"),
                           ("score", "validate and grade a complete JSONL transcript")):
         action = actions.add_parser(name, help=meaning)
-        action.add_argument("--suite", type=Path, help="custom labeled trajectory JSON")
-        action.add_argument("--window", type=nonnegative, help="last N session messages (default all)")
+        action.add_argument("--suite", action=StoreOnce, type=Path,
+                            help="custom labeled trajectory JSON")
+        action.add_argument("--window", action=StoreOnce, type=nonnegative,
+                            help="last N session messages (default all)")
         if name == "demo":
-            action.add_argument("--adapter", choices=trajectory.ADAPTERS, default="first")
+            action.add_argument("--adapter", action=StoreOnce, choices=trajectory.ADAPTERS,
+                                default="first")
         else:
-            action.add_argument("--replies", type=Path, required=name == "score",
+            action.add_argument("--replies", action=StoreOnce, type=Path, required=name == "score",
                                 help="ordered JSONL replies or - for stdin")
         if name != "next":
             formats = ["md", "json", "jsonl"] if name == "demo" else ["md", "json"]
-            action.add_argument("--format", choices=formats, default="md")
+            action.add_argument("--format", action=StoreOnce, choices=formats, default="md")
             action.add_argument("--require-pass", choices=METRICS, action="append", default=[],
                                 help="fail on any fail or unknown in this metric")
     packing = commands.add_parser("budget", help="compare retention strategies at a fixed cost")
@@ -107,7 +116,7 @@ def parser():
     diff.add_argument("--metric", choices=METRICS, action="append", help="limit scope (repeatable)")
     diff.add_argument("--allow", action=StoreOnce, type=nonnegative, default=0,
                       help="allowed probe-metric regressions")
-    diff.add_argument("--format", choices=["json", "text"], default="text")
+    diff.add_argument("--format", action=StoreOnce, choices=["json", "text"], default="text")
     return root
 
 
@@ -233,12 +242,13 @@ def execute(args, root):
         return 0
     if args.command == "compare":
         return diff(args)
-    if args.gap > 10000:
+    gap = 32 if args.gap is None else args.gap
+    if gap > 10000:
         root.error("--gap exceeds 10000")
     if args.command == "suite":
-        pretty(builtin(args.gap))
+        pretty(builtin(gap))
         return 0
-    events = read(args.suite) if args.suite else builtin(args.gap)
+    events = read(args.suite) if args.suite else builtin(gap)
     if args.command == "export":
         # Check the whole suite before emitting anything to an adapter.
         for _ in checkpoints(events):
