@@ -41,8 +41,7 @@ python3 -m context_replay_lab compare before.report.json after.report.json --met
 
 The runs exit 0. The comparison intentionally exits **1** with five history regressions.
 Try `--allow 5` to accept five, or `--format json` for machine-readable changes.
-Supply `--allow` at most once. Repeating it exits 2 before reading either
-report. You can still repeat `--metric` to include several metrics.
+Repeat `--metric` or `--require-pass` to check multiple metrics.
 Without `--metric`, all four metrics count. Improvements never cancel regressions.
 Reports must match in schema, suite fingerprint (including labels) and probe IDs.
 
@@ -53,6 +52,13 @@ Reports must match in schema, suite fingerprint (including labels) and probe IDs
 * Exit codes are 0 for successful processing within limits, 1 for a breached
   gate and 2 for invalid arguments, data or file errors. With no gate, `run`
   reports failures without exiting 1.
+
+Supply single-value options such as `--allow`, `--window` and `--adapter` at most
+once. For example, `run --observations stale.jsonl --obs=clean.jsonl` exits 2
+with empty stdout before reading either file. This prevents a wrapper from
+silently replacing the trace being graded. Identical values, abbreviations
+and `--flag=value` count as repeats too. Even an explicit `--gap 32` conflicts
+with `--suite`.
 
 Both `compare` and `view` reject inconsistent reports with exit code 2 and
 empty stdout. For example, a zero window cannot deliver a nonempty history.
@@ -537,6 +543,9 @@ wheel 安装命令行和查看器，示例路径相对源码根目录。请在�
 `run --observations traces.jsonl` 评分。用 `compare` 比较同一套场景的两次
 JSON 报告，超出回归阈值时退出码为 1。若报告中的策略与观测矛盾，或同一题在两份
 报告中可推算出的必需证据数量不同，`compare` 和 `view` 都会以退出码 2 拒绝处理。
+单值选项只能指定一次。例如，`--observations stale.jsonl --obs=clean.jsonl`
+会在读文件前被拒绝，退出码为 2，标准输出为空。重复同值、缩写和等号写法均适用。
+即使显式传入默认值 `--gap 32` 也不能与 `--suite` 同用。多项指标仍可分别指定。
 通过一致性检查不能证明外部系统实际上使用了哪些证据。使用
 `python3 -m context_replay_lab view before.report.json after.report.json > review.report.html`
 可在浏览器离线对比，按指标、结果和证据编号筛选。HTML 含编号和统计，不含问题或回答原文。
