@@ -81,6 +81,21 @@ class CliTests(unittest.TestCase):
             "regressions"], 5)
         self.assertIn("0 regressions", invoke("compare", before, after, "--metric", "answer"))
 
+    def test_compare_and_view_reject_impossible_window_improvement(self):
+        suite = self.write("suite.json", json.dumps([
+            {"session": "x", "id": "m1", "role": "user", "text": "Blue."},
+            {"session": "x", "id": "m2", "role": "user", "text": "Rain."},
+            {"session": "x", "probe": "p", "question": "Colour?",
+             "required": ["m1"], "avoid": [], "answers": ["blue"]},
+        ]))
+        args = ("run", "--suite", suite, "--format", "json", "--window")
+        short = self.write("short.json", invoke(*args, "1"))
+        wide = json.loads(invoke(*args, "2"))
+        wide["results"][0]["history"]["observed"] = 1
+        bad = self.write("wide.json", json.dumps(wide))
+        invoke("compare", short, bad, "--metric", "answer", "--allow", "5", code=2)
+        invoke("view", bad, short, code=2)
+
     def test_compare_allowance_is_single_use_but_metrics_accumulate(self):
         a = self.write("before", invoke("run", "--window", "100", "--format", "json"))
         b = self.write("after", invoke("run", "--window", "2", "--format", "json"))
