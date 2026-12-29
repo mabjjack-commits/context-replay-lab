@@ -190,6 +190,20 @@ def indexed(report, *, issue_limit=None):
     return result
 
 
+def validate_simulation_history(first, second, short, wide):
+    if first["mode"] != "simulation" or second["mode"] != "simulation":
+        return
+    if first["window"] > second["window"]:
+        first, second = second, first
+        short, wide = wide, short
+    # Both histories are suffixes of the same session prefix. Each additional
+    # message can cover at most one more required ID.
+    require(short["observed"] == min(first["window"], wide["observed"])
+            and set(wide["missing"]).issubset(short["missing"])
+            and wide["hits"] - short["hits"] <= wide["observed"] - short["observed"],
+            "inconsistent simulation histories")
+
+
 def compare(before, after, metrics=METRICS):
     old, new = indexed(before), indexed(after)
     require(before["schema"] == after["schema"] and before["suite"] == after["suite"]
@@ -198,6 +212,8 @@ def compare(before, after, metrics=METRICS):
     changes = []
     for name in sorted(old):
         validate_labels(old[name], new[name])
+        validate_simulation_history(before["policy"], after["policy"],
+                                    old[name]["history"], new[name]["history"])
         for metric in metrics:
             a = old[name][metric]["status"]
             b = new[name][metric]["status"]
