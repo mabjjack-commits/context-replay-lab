@@ -166,6 +166,36 @@ class TelemetryTests(unittest.TestCase):
             render(before, after)
         self.assertTrue(compare(before, run(builtin(), {})))
 
+    def test_simulation_histories_must_be_nested(self):
+        events = [message("m1", "blue"), message("m2", "rain"),
+                  probe("p", "colour?", ["m1"], ["blue"])]
+        short, wide = run(events, window=1), run(events, window=2)
+        self.assertEqual(compare(short, wide)[0]["to"], "pass")
+        self.assertEqual(compare(wide, short)[0]["to"], "fail")
+        bad = copy.deepcopy(wide)
+        bad["results"][0]["history"]["observed"] = 1
+        self.accept(bad)  # A single message could explain this report in isolation.
+        for other in (short, wide):
+            with self.assertRaisesRegex(ValueError, "inconsistent simulation histories"):
+                compare(other, bad, metrics=("answer",))
+            with self.assertRaisesRegex(ValueError, "inconsistent simulation histories"):
+                render(bad, other)
+
+        # An external adapter can choose an older message instead of the latest.
+        request = next(checkpoints(events)).request
+        external = run(events, {"p": {"request_id": request["request_id"], "history": ["m1"]}})
+        self.assertEqual(compare(short, external)[0]["to"], "pass")
+
+    def test_wider_simulation_cannot_lose_a_required_id(self):
+        ids = ["m1", "m2", "m3"]
+        events = [message(mid, mid) for mid in ids] + [probe("p", "IDs?", ids, ["all"])]
+        short, wide = run(events, window=1), run(events, window=2)
+        self.assertEqual(compare(short, wide), [])
+        wide["results"][0]["history"]["missing"] = ["m3"]
+        self.accept(wide)
+        with self.assertRaisesRegex(ValueError, "inconsistent simulation histories"):
+            compare(wide, short)
+
     def test_trajectory_label_bounds_and_foreign_ids(self):
         events = [message(f"m{i}", "x") for i in range(129)]
         ids = [m["id"] for m in events]
