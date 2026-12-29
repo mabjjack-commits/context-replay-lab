@@ -63,9 +63,15 @@ with `--suite`.
 Both `compare` and `view` reject inconsistent reports with exit code 2 and
 empty stdout. For example, a zero window cannot deliver a nonempty history.
 Two reports for the same probe must agree on the required evidence count
-when both have evidence observations. Checks run before metric filtering or
-regression allowances. They can catch contradictions in counts and policies
-but cannot authenticate a trace or verify unreported behavior.
+when both have evidence observations. In two built-in simulations, each
+window shows the most recent messages from the same session prefix.
+Widening that window cannot lose a required ID or gain more hits than
+the number of added messages. This check does not apply to external
+observations or trajectories.
+
+Checks run before metric filtering or regression allowances. They can catch
+contradictions in counts and policies but cannot authenticate a trace or
+verify unreported behavior.
 
 Optional installation with `python3 -m pip install .` adds the `context-replay`
 command. Building may fetch setuptools. The source commands above work in a
@@ -543,6 +549,8 @@ wheel 安装命令行和查看器，示例路径相对源码根目录。请在�
 `run --observations traces.jsonl` 评分。用 `compare` 比较同一套场景的两次
 JSON 报告，超出回归阈值时退出码为 1。若报告中的策略与观测矛盾，或同一题在两份
 报告中可推算出的必需证据数量不同，`compare` 和 `view` 都会以退出码 2 拒绝处理。
+比较两份内置模拟报告时，还会核对窗口内的消息数。扩大窗口不能丢失已有必需证据，
+新增命中数不能超过新增消息数。这项检查不适用于外部观测或动态对话。
 单值选项只能指定一次。例如，`--observations stale.jsonl --obs=clean.jsonl`
 会在读文件前被拒绝，退出码为 2，标准输出为空。重复同值、缩写和等号写法均适用。
 即使显式传入默认值 `--gap 32` 也不能与 `--suite` 同用。多项指标仍可分别指定。
